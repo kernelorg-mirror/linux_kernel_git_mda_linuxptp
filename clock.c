@@ -2315,10 +2315,14 @@ static void handle_state_decision_event(struct clock *c)
 	struct port *piter;
 	int fresh_best = 0;
 
+	int current_best_alive = 0;
+
 	LIST_FOREACH(piter, &c->ports, list) {
 		fc = port_compute_best(piter);
 		if (!fc)
 			continue;
+		if (fc == c->best)
+			current_best_alive = 1;
 		if (!best || c->dscmp(&fc->dataset, &best->dataset) > 0)
 			best = fc;
 	}
@@ -2327,6 +2331,21 @@ static void handle_state_decision_event(struct clock *c)
 		best_id = best->dataset.identity;
 	} else {
 		best_id = c->dds.clockIdentity;
+	}
+
+	/*
+	 * For HSR/PRP redundant networks, avoid flip-flopping between two
+	 * ports that receive the same grandmaster via different ring paths.
+	 * stepsRemoved in Announce messages is unstable because HSR frame
+	 * duplication causes both direct and ring-path copies (with different
+	 * stepsRemoved) to arrive on every port.  As long as the current best
+	 * FC is still alive (its port still returns it from port_compute_best)
+	 * and carries the same grandmaster, keep it.
+	 */
+	if (c->best && best && c->use_DAC &&
+	    cid_eq(&best_id, &c->best_id) &&
+	    best != c->best && current_best_alive) {
+		best = c->best;
 	}
 
 	if (!cid_eq(&best_id, &c->best_id) || best != c->best) {

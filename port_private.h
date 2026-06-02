@@ -176,6 +176,8 @@ struct port {
 	} cmlds;
 	struct ProfileIdentity profileIdentity;
 	struct port *paired_port;
+	int last_sync_seqid_valid;
+	UInteger16 last_sync_seqid;
 };
 
 #define portnum(p) (p->portIdentity.portNumber)

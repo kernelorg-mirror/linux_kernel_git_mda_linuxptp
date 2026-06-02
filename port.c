@@ -2720,6 +2720,13 @@ int process_pdelay_resp(struct port *p, struct ptp_message *m)
 	if (p->delayMechanism == DM_COMMON_P2P) {
 		return 0;
 	}
+	/* In HSR/PRP redundant mode, PDelayResp is duplicated to both ring
+	 * ports. Silently discard responses not addressed to this port.
+	 */
+	if (p->paired_port &&
+	    !pid_eq(&m->pdelay_resp.requestingPortIdentity, &p->portIdentity)) {
+		return 0;
+	}
 	if (p->peer_delay_resp) {
                 if (!p->multiple_pdr_detected) {
                         pr_err("%s: multiple peer responses", p->log_name);
@@ -2797,6 +2804,18 @@ void process_sync(struct port *p, struct ptp_message *m)
 
 	if (check_source_identity(p, m)) {
 		return;
+	}
+
+	/* In HSR/PRP mode the same Sync arrives on both ring legs.
+	 * Discard the duplicate copy (same sequenceId) to prevent the
+	 * servo being updated twice per interval.
+	 */
+	if (p->paired_port) {
+		UInteger16 seqid = m->header.sequenceId;
+		if (p->last_sync_seqid_valid && p->last_sync_seqid == seqid)
+			return;
+		p->last_sync_seqid = seqid;
+		p->last_sync_seqid_valid = 1;
 	}
 
 	if (!msg_unicast(m) &&
