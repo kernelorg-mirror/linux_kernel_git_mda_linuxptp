@@ -56,6 +56,7 @@ struct raw {
 	struct address p2p_addr;
 	int vlan;
 	unsigned int hsr_port;
+	int mc_trigger_fd;
 };
 
 /* HSR Magic */
@@ -370,6 +371,10 @@ static int raw_close(struct transport *t, struct fdarray *fda)
 
 	close(fda->fd[FD_EVENT]);
 	close(fda->fd[FD_GENERAL]);
+	if (raw->mc_trigger_fd >= 0) {
+		close(raw->mc_trigger_fd);
+		raw->mc_trigger_fd = -1;
+	}
 	if (raw->hsr_port) {
 		close(fda->fd[FD_EVENT_HSR]);
 		close(fda->fd[FD_GENERAL_HSR]);
@@ -532,8 +537,8 @@ static int raw_handle_red_device(struct transport *t, struct interface *iface,
 
 	pr_notice("raw: %s interface %s/%s, port %c", type_str, main_device,
 		  name, port_ch);
+	*ret_device = main_device;
 	if (red_type == RED_HSR) {
-		*ret_device = main_device;
 		raw->hsr_port = hsr_port;
 	}
 	return 0;
@@ -572,6 +577,22 @@ static int raw_open(struct transport *t, struct interface *iface,
 		goto no_mac;
 
 	socket_priority = config_get_int(t->cfg, "global", "socket_priority");
+
+	/*
+	 * For PRP, open a socket on the prp0 master device before the slave
+	 * sockets.  This triggers dev_mc_sync_multiple() on the slave
+	 * interfaces so the driver sets the P0 (CPU) bit in the FDB, allowing
+	 * multicast PTP frames to be delivered to the host.
+	 */
+	if (main_device && !raw->hsr_port) {
+		int mc_fd = open_socket(main_device, 0,
+					raw->src_addr.sll.sll_addr,
+					ptp_dst_mac, p2p_dst_mac,
+					socket_priority, -1);
+		if (mc_fd < 0)
+			goto no_mac;
+		raw->mc_trigger_fd = mc_fd;
+	}
 
 	hsr_filter = raw->hsr_port ? 1 : 0;
 	efd = open_socket(name, 1, raw->src_addr.sll.sll_addr, ptp_dst_mac,
@@ -848,6 +869,7 @@ struct transport *raw_transport_create(void)
 	raw = calloc(1, sizeof(*raw));
 	if (!raw)
 		return NULL;
+	raw->mc_trigger_fd = -1;
 	raw->t.close   = raw_close;
 	raw->t.open    = raw_open;
 	raw->t.recv    = raw_recv;
